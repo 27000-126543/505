@@ -202,6 +202,23 @@ def init_db():
     )
     """)
 
+    c.execute("""
+    CREATE TABLE IF NOT EXISTS alert_channels (
+        channel TEXT PRIMARY KEY,
+        webhook_url TEXT DEFAULT '',
+        enabled INTEGER DEFAULT 1,
+        updated_at TEXT DEFAULT (datetime('now','localtime'))
+    )
+    """)
+
+    c.execute("""
+    CREATE TABLE IF NOT EXISTS alert_type_bindings (
+        alert_type TEXT PRIMARY KEY,
+        channel TEXT NOT NULL,
+        updated_at TEXT DEFAULT (datetime('now','localtime'))
+    )
+    """)
+
     conn.commit()
     conn.close()
 

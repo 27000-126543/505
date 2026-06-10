@@ -492,6 +492,8 @@ class SealManagerCLI:
         filters = {}
         if args.application_id:
             filters["application_id"] = args.application_id
+        if args.application_no:
+            filters["application_no"] = args.application_no
         if args.operator:
             filters["operator_name"] = args.operator
         if args.action:
@@ -501,35 +503,203 @@ class SealManagerCLI:
         if args.end_time:
             filters["end_time"] = args.end_time
 
+        if args.export_package:
+            pkg_dir, count, sha256 = am.export_audit_package(**filters)
+            print(f"✓ 已导出审计留痕包到: {pkg_dir}")
+            print(f"  记录数: {count}")
+            print(f"  CSV 哈希: {sha256}")
+            am.close()
+            return
+
         if args.export_csv:
-            file_path, count = am.export_audit_csv(**filters)
+            file_path, count, meta, sha256 = am.export_audit_csv(**filters)
             print(f"✓ 已导出 {count} 条审计记录到: {file_path}")
+            print(f"  SHA-256: {sha256}")
             am.close()
             return
 
         limit = args.limit or 50
-        records = am.get_audit_trail(limit=limit, **filters)
+        records, used_filters = am.get_audit_trail(limit=limit, **filters)
 
         if not records:
             print("  暂无审计记录")
             am.close()
             return
 
-        print(f"\n审计追踪 (共{len(records)}条，按时间倒序):")
-        print(f"{'时间':<20}{'申请号':<22}{'动作':<18}{'操作人':<12}{'详情':<40}")
-        print("-" * 112)
-        for r in records:
-            detail = (r.get("action_detail") or "")[:38]
+        print(f"\n审计时间线 (共{len(records)}条，按时间正序):")
+        if used_filters:
+            desc = "、".join(f"{k}={v}" for k, v in used_filters.items())
+            print(f"  筛选条件: {desc}")
+        print(f"{'步骤':<6}{'时间':<20}{'申请号':<25}{'动作':<18}{'操作人':<14}{'详情'}")
+        print("-" * 110)
+        for idx, r in enumerate(records, 1):
+            detail = (r.get("action_detail") or "")
+            extra = r.get("extra") or ""
+            if extra:
+                detail = detail + " | " + extra
+            detail = detail[:50]
             operator = r.get("operator_name") or "系统"
-            if len(operator) > 10:
-                operator = operator[:9] + "…"
-            print(f"{r['event_time']:<20}"
-                  f"{(r.get('application_no') or '-'):<22}"
+            if len(operator) > 12:
+                operator = operator[:11] + "…"
+            print(f"{idx:<6}{r['event_time']:<20}"
+                  f"{(r.get('application_no') or '-'):<25}"
                   f"{r['action_type']:<18}"
-                  f"{operator:<12}"
-                  f"{detail:<40}")
+                  f"{operator:<14}"
+                  f"{detail}")
 
         am.close()
+
+    def cmd_health(self, args):
+        from health_monitor import HealthMonitor
+        from config import SEAL_TYPES
+
+        hm = HealthMonitor()
+        dash = hm.get_dashboard()
+
+        print("\n" + "=" * 70)
+        print("  印章系统运维健康状态")
+        print(f"  生成时间: {dash['generated_at']}")
+        print("=" * 70)
+
+        items = [
+            ("今日申请量", dash["today_application_count"], ""),
+            ("待敏感词复核", dash["pending_review_count"], "🔴 需要立即处理" if dash["pending_review_count"] > 0 else ""),
+            ("审批超时(>8h)", dash["timeout_pending_count"], "🟡 需要催办" if dash["timeout_pending_count"] > 0 else ""),
+            ("未发送预警", dash["unsent_alert_count"], "🔴 请检查webhook" if dash["unsent_alert_count"] > 0 else ""),
+            ("二维码即将过期", dash["soon_expire_qr_count"], "🟡 尽快联系用印人" if dash["soon_expire_qr_count"] > 0 else ""),
+        ]
+        for label, val, hint in items:
+            print(f"  {label:<18}: {val:<6} {hint}")
+
+        if args.detail in ("all", "review"):
+            pending_list = hm.get_pending_review_list()
+            if pending_list:
+                print(f"\n  待复核列表({len(pending_list)}):")
+                print(f"  {'ID':<5}{'申请号':<25}{'申请人':<10}{'部门':<10}{'提交时间':<20}")
+                print("  " + "-" * 70)
+                for p in pending_list:
+                    print(f"  {p['id']:<5}{p['application_no']:<25}{p['applicant_name']:<10}{p['dept_name']:<10}{p['created_at']:<20}")
+
+        if args.detail in ("all", "timeout"):
+            timeout_list = hm.get_timeout_pending_list()
+            if timeout_list:
+                print(f"\n  审批超时列表({len(timeout_list)}):")
+                print(f"  {'ID':<5}{'申请号':<25}{'申请人':<10}{'部门':<10}{'提交时间':<20}")
+                print("  " + "-" * 70)
+                for p in timeout_list:
+                    print(f"  {p['id']:<5}{p['application_no']:<25}{p['applicant_name']:<10}{p['dept_name']:<10}{p['created_at']:<20}")
+
+        if args.detail in ("all", "alerts"):
+            unsent = hm.get_unsent_alert_list()
+            if unsent:
+                print(f"\n  未发送预警({len(unsent)}):")
+                print(f"  {'ID':<5}{'类型':<18}{'级别':<8}{'渠道':<12}{'申请号':<20}{'失败原因'}")
+                print("  " + "-" * 70)
+                for a in unsent:
+                    print(f"  {a['id']:<5}{a['alert_type']:<18}{a['severity'].upper():<8}"
+                          f"{(a.get('channel') or 'default'):<12}"
+                          f"{(a.get('application_no') or ''):<20}"
+                          f"{(a.get('fail_reason') or '')[:30]}")
+
+        if args.detail in ("all", "qrcode"):
+            qr_list = hm.get_soon_expire_qr_list()
+            if qr_list:
+                print(f"\n  即将过期二维码({len(qr_list)}):")
+                print(f"  {'ID':<5}{'申请号':<25}{'申请人':<10}{'部门':<10}{'批准时间':<20}")
+                print("  " + "-" * 70)
+                for q in qr_list:
+                    print(f"  {q['id']:<5}{q['application_no']:<25}{q['applicant_name']:<10}{q['dept_name']:<10}{q['approved_at']:<20}")
+
+        if args.summary in ("all", "dept"):
+            dept_summary = hm.get_summary_by_department()
+            if dept_summary:
+                print(f"\n  按部门汇总:")
+                print(f"  {'部门':<10}{'总量':<6}{'待审批':<8}{'已批准':<8}{'已核验':<8}{'已拒绝':<8}{'已作废':<8}{'被拦截':<8}")
+                print("  " + "-" * 70)
+                for d in dept_summary:
+                    if d["total"] == 0:
+                        continue
+                    print(f"  {d['dept_name']:<10}{d['total']:<6}"
+                          f"{d['pending']:<8}{d['approved']:<8}{d['verified']:<8}"
+                          f"{d['rejected']:<8}{d['expired']:<8}{d['blocked']:<8}")
+
+        if args.summary in ("all", "type"):
+            type_summary = hm.get_summary_by_seal_type()
+            if type_summary:
+                print(f"\n  按印章类型汇总:")
+                print(f"  {'类型':<10}{'总量':<6}{'待审批':<8}{'已批准':<8}{'已核验':<8}{'已拒绝':<8}{'已作废':<8}{'被拦截':<8}")
+                print("  " + "-" * 70)
+                for s in type_summary:
+                    type_name = SEAL_TYPES.get(s["seal_type"], s["seal_type"])
+                    print(f"  {type_name:<10}{s['total']:<6}"
+                          f"{s['pending']:<8}{s['approved']:<8}{s['verified']:<8}"
+                          f"{s['rejected']:<8}{s['expired']:<8}{s['blocked']:<8}")
+
+        if args.summary in ("all", "status"):
+            status_summary = hm.get_summary_by_status()
+            if status_summary:
+                status_map = {
+                    "pending_approval": "待审批", "approved": "已批准",
+                    "rejected": "已拒绝", "verified": "已核验", "expired": "已作废",
+                    "sensitive_blocked": "敏感词拦截待复核",
+                    "sensitive_rejected": "敏感词复核已拒绝",
+                }
+                print(f"\n  按状态汇总:")
+                for s in status_summary:
+                    print(f"    {status_map.get(s['status'], s['status'])}: {s['cnt']}")
+
+        hm.close()
+
+    def cmd_channel_config(self, args):
+        from alert_channel_manager import AlertChannelManager
+
+        acm = AlertChannelManager()
+
+        if args.action == "list":
+            channels = acm.list_channels()
+            bindings = acm.list_bindings()
+
+            print(f"\n预警渠道配置:")
+            print(f"{'渠道':<16}{'启用':<6}{'来源':<8}{'Webhook地址':<50}{'更新时间'}")
+            print("-" * 100)
+            for ch in channels:
+                status = "✓" if ch["enabled"] else "✗"
+                url = ch["webhook_url"] or "(未配置)"
+                if len(url) > 48:
+                    url = url[:45] + "..."
+                print(f"{ch['channel']:<16}{status:<6}{ch['source']:<8}{url:<50}{ch['updated_at']}")
+
+            print(f"\n预警类型→渠道绑定:")
+            print(f"{'预警类型':<22}{'绑定渠道':<16}{'来源':<8}{'更新时间'}")
+            print("-" * 60)
+            for b in bindings:
+                print(f"{b['alert_type']:<22}{b['channel']:<16}{b['source']:<8}{b['updated_at']}")
+
+        elif args.action == "set-webhook":
+            ok, msg = acm.set_channel_webhook(args.channel, args.webhook_url)
+            print(f"{'✓' if ok else '✗'} {msg}")
+
+        elif args.action == "enable":
+            ok, msg = acm.set_channel_enabled(args.channel, True)
+            print(f"{'✓' if ok else '✗'} {msg}")
+
+        elif args.action == "disable":
+            ok, msg = acm.set_channel_enabled(args.channel, False)
+            print(f"{'✓' if ok else '✗'} {msg}")
+
+        elif args.action == "bind":
+            ok, msg = acm.set_alert_binding(args.alert_type, args.channel)
+            print(f"{'✓' if ok else '✗'} {msg}")
+
+        elif args.action == "reset-channel":
+            ok, msg = acm.reset_channel(args.channel)
+            print(f"{'✓' if ok else '✗'} {msg}")
+
+        elif args.action == "reset-binding":
+            ok, msg = acm.reset_binding(args.alert_type)
+            print(f"{'✓' if ok else '✗'} {msg}")
+
+        acm.close()
 
     def cmd_demo(self, args):
         print("\n" + "=" * 60)
@@ -707,10 +877,12 @@ class SealManagerCLI:
   python main.py alerts --retry-id 1            # 重推单条(按原渠道)
   python main.py alerts --retry-all             # 重推所有未发送
   python main.py audit                          # 查看审计追踪时间线
-  python main.py audit --application-id 1       # 按申请号查
+  python main.py audit --application-no SEAL20260610XXXXXX   # 按申请号查
+  python main.py audit --application-id 1       # 按申请ID查
   python main.py audit --operator "张三"         # 按操作人查
   python main.py audit --action approve         # 按动作类型查
-  python main.py audit --export-csv             # 导出CSV
+  python main.py audit --export-csv             # 导出CSV(带哈希)
+  python main.py audit --export-package         # 导出审计留痕包(CSV+说明+哈希)
   python main.py expire-check
   python main.py report --date 2026-06-10
   python main.py scheduler --interval 300
@@ -807,12 +979,28 @@ class SealManagerCLI:
 
         p_audit = subparsers.add_parser("audit", help="审计追踪(完整操作时间线)")
         p_audit.add_argument("--application-id", type=int, help="按申请ID过滤")
+        p_audit.add_argument("--application-no", help="按申请号过滤(例如 SEAL20260610XXXXXX)")
         p_audit.add_argument("--operator", help="按操作人姓名过滤")
         p_audit.add_argument("--action", help="按动作类型过滤(submit/approve/reject/remind/transfer/sensitive_release/verify/expired等)")
         p_audit.add_argument("--start-time", help="开始时间 (YYYY-MM-DD HH:MM:SS)")
         p_audit.add_argument("--end-time", help="结束时间 (YYYY-MM-DD HH:MM:SS)")
         p_audit.add_argument("--limit", type=int, help="显示条数(默认50)")
-        p_audit.add_argument("--export-csv", action="store_true", help="导出为CSV文件")
+        p_audit.add_argument("--export-csv", action="store_true", help="导出为CSV文件(带SHA-256哈希)")
+        p_audit.add_argument("--export-package", action="store_true", help="导出完整审计留痕包(CSV+说明文件+哈希)")
+
+        p_health = subparsers.add_parser("health", help="系统运维健康状态")
+        p_health.add_argument("--detail", choices=["all", "review", "timeout", "alerts", "qrcode", "none"],
+                              default="none", help="显示明细类别")
+        p_health.add_argument("--summary", choices=["all", "dept", "type", "status", "none"],
+                              default="all", help="显示汇总类别")
+
+        p_ch = subparsers.add_parser("channel-config", help="预警渠道与绑定配置")
+        p_ch.add_argument("action", choices=["list", "set-webhook", "enable", "disable",
+                                              "bind", "reset-channel", "reset-binding"],
+                          help="操作动作")
+        p_ch.add_argument("--channel", help="渠道名(default/risk_control/finance/approval/admin)")
+        p_ch.add_argument("--webhook-url", help="Webhook地址(set-webhook 时必填)")
+        p_ch.add_argument("--alert-type", help="预警类型(bind/reset-binding 时必填)")
 
         subparsers.add_parser("demo", help="运行完整流程演示")
 
@@ -843,6 +1031,8 @@ class SealManagerCLI:
             "detail": self.cmd_detail,
             "alerts": self.cmd_alerts,
             "audit": self.cmd_audit,
+            "health": self.cmd_health,
+            "channel-config": self.cmd_channel_config,
             "demo": self.cmd_demo,
             "scheduler": self.cmd_scheduler,
         }

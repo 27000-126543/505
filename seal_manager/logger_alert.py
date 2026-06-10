@@ -34,14 +34,50 @@ logger.addHandler(console_handler)
 
 
 def get_channel_for_alert_type(alert_type):
+    try:
+        from database import get_connection
+        conn = get_connection()
+        row = conn.execute(
+            "SELECT channel FROM alert_type_bindings WHERE alert_type = ?",
+            (alert_type,),
+        ).fetchone()
+        conn.close()
+        if row and row["channel"]:
+            return row["channel"]
+    except Exception:
+        pass
     return ALERT_TYPE_TO_CHANNEL.get(alert_type, ALERT_CHANNEL_DEFAULT)
 
 
 def get_webhook_for_channel(channel):
+    try:
+        from database import get_connection
+        conn = get_connection()
+        row = conn.execute(
+            "SELECT webhook_url FROM alert_channels WHERE channel = ?",
+            (channel,),
+        ).fetchone()
+        conn.close()
+        if row and row["webhook_url"]:
+            return row["webhook_url"]
+    except Exception:
+        pass
     return ALERT_CHANNEL_WEBHOOKS.get(channel, ALERT_WEBHOOK_URL)
 
 
 def is_channel_enabled(channel):
+    try:
+        from database import get_connection
+        conn = get_connection()
+        row = conn.execute(
+            "SELECT enabled FROM alert_channels WHERE channel = ?",
+            (channel,),
+        ).fetchone()
+        conn.close()
+        if row is not None:
+            return bool(row["enabled"])
+    except Exception:
+        pass
     return ALERT_CHANNEL_ENABLED.get(channel, True)
 
 

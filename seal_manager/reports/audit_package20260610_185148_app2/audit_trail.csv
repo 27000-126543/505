@@ -1,0 +1,4 @@
+﻿event_time,application_no,action_type,action_detail,operator_name,operator_role,source,extra
+2026-06-10 17:19:02,SEAL20260610171902002,submit,提交用印申请,李四,,application,
+2026-06-10 17:19:32,SEAL20260610171902002,remind,催办提醒: 当前步骤 1/2 (department_manager),张三,,action_log,
+2026-06-10 17:19:32,SEAL20260610171902002,transfer,转交审批: department_manager → general_manager，理由: 我出差了，转交给总经理审批,张技术,,action_log,
