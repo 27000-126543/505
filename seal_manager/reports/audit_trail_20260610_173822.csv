@@ -1,0 +1,16 @@
+﻿event_time,application_no,action_type,action_detail,operator_name,operator_role,source
+2026-06-10 17:38:01,SEAL20260610173801001,submit,提交用印申请,张三,,application
+2026-06-10 17:36:43,SEAL20260610173643003,submit,提交用印申请,王五,,application
+2026-06-10 17:36:43,SEAL20260610173643003,transfer,转交审批: department_manager → general_manager，理由: 测试转交,王经理,,action_log
+2026-06-10 17:19:32,SEAL20260610171902002,remind,催办提醒: 当前步骤 1/2 (department_manager),张三,,action_log
+2026-06-10 17:19:32,SEAL20260610171902002,transfer,转交审批: department_manager → general_manager，理由: 我出差了，转交给总经理审批,张技术,,action_log
+2026-06-10 17:19:31,SEAL20260610171915001,sensitive_release,敏感词复核放行: 经复核确认用词语境正常，放行,钱法务,,action_log
+2026-06-10 17:19:15,SEAL20260610171915001,submit,提交用印申请,张三,,application
+2026-06-10 17:19:15,SEAL20260610171915001,sensitive_blocked,"命中敏感词: 回扣,洗钱,违规，申请暂不进入审批，等待复核",张三,,action_log
+2026-06-10 17:19:02,SEAL20260610171902002,submit,提交用印申请,李四,,application
+2026-06-10 17:19:02,SEAL20260610171902001,submit,提交用印申请,张三,,application
+2026-06-10 17:18:48,SEAL20260610171847001,verify,线下核验盖章完成,,,application
+2026-06-10 17:18:47,SEAL20260610171847001,submit,提交用印申请,张三,,application
+2026-06-10 17:18:47,SEAL20260610171847001,approve,审批通过 - 同意,张技术,department_manager,approval
+2026-06-10 17:18:47,SEAL20260610171847001,approve,审批通过 - 合同条款无问题,钱法务,legal_review,approval
+2026-06-10 17:18:47,SEAL20260610171847001,approved,全部审批通过，流程完成,,,application
